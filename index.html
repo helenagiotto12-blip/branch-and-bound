@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Branch &amp; Bound Explorer</title>
+<style>
+:root{color-scheme:light;--ink:#182e2b;--muted:#526762;--line:#dce6df;--green:#13634f;--paper:#f2f6f1}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 system-ui,sans-serif}header{background:#123c33;color:#fff;padding:42px 0}main,.wrap{width:min(1200px,calc(100% - 36px));margin:auto}header p{color:#c8e2d8;margin:8px 0 0}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,56px);letter-spacing:-.05em;line-height:1.1}h2{font-size:21px;letter-spacing:-.025em}h3{font-size:15px}main{padding:24px 0 40px}.row,.work{display:grid;gap:16px}.row{grid-template-columns:1fr 1fr 1fr}.work{grid-template-columns:minmax(0,2fr) minmax(260px,1fr)}.panel{border:1px solid var(--line);border-radius:16px;background:#fff;padding:20px;min-width:0}.math{font:18px/1.65 ui-monospace,monospace;margin-top:8px}.hint,dt{color:var(--muted)}.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:20px 0 14px}button{font:inherit;font-weight:650;border:1px solid var(--line);border-radius:9px;padding:8px 14px;background:#fff;color:var(--ink);cursor:pointer}button.primary{background:var(--green);color:white;border-color:var(--green)}button:disabled{opacity:.5;cursor:default}button:focus-visible{outline:3px solid #3382b0;outline-offset:2px}.status{margin-left:auto;color:var(--muted)}.legend{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}.tag{display:inline-block;padding:2px 8px;border-radius:50px;font-size:12px;font-weight:700}.pending{background:#edf0ef;color:#485a54}.branched{background:#e2edf9;color:#234d78}.integer{background:#d9f2e4;color:#17583e}.bound,.infeasible{background:#faebdb;color:#75431d}.viewport{overflow:auto;min-height:250px;background:radial-gradient(#d7e0db 1px,transparent 1px) 0 0/16px 16px;border:1px solid var(--line);border-radius:12px}.tree{display:flex;justify-content:center;width:max-content;min-width:100%;padding:18px}.subtree{text-align:center;position:relative;padding:0 5px}.children{display:flex;justify-content:center;padding-top:16px;position:relative}.children:before{content:"";position:absolute;height:16px;border-left:1px solid #81958d;top:0;left:50%}.children>.subtree:before{content:"";position:absolute;top:0;width:50%;border-top:1px solid #81958d}.children>.subtree:first-child:before{left:50%}.children>.subtree:last-child:before{right:50%}.edge{height:27px;position:relative;font:12px/25px ui-monospace,monospace;color:var(--muted)}.edge:before{content:"";position:absolute;left:50%;top:0;height:5px;border-left:1px solid #81958d}.node{width:137px;padding:8px 4px;min-height:70px;box-shadow:0 2px 5px #143b2010}.node[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}.node small{display:block;font-weight:500;color:var(--muted)}dl{margin:12px 0}dd{margin:2px 0 10px}.decision{padding:12px;background:var(--paper);border-radius:8px}.big{font-size:24px;font-weight:750;margin-top:8px}.plot-wrap{margin-top:16px}canvas{width:100%;max-width:310px;height:auto;display:block;margin:auto}.plot-key{font-size:12px}.count{margin-top:8px}@media(max-width:770px){.row,.work{grid-template-columns:1fr}.status{margin-left:0;width:100%}header{padding:28px 0}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Branch &amp; Bound Explorer</h1><p>Follow each LP bound and decision on the way to the best integer solution.</p></div></header>
+<main>
+<div class="row">
+<section class="panel"><h2>Integer program</h2><div class="math">Max z = 8x₁ + 11x₂<br>5x₁ + 7x₂ ≤ 40<br>4x₁ + 2x₂ ≤ 24<br>x₁, x₂ ≥ 0 and integer</div></section>
+<section class="panel"><h2>LP relaxation</h2><p class="hint">Allow x₁ and x₂ to take any nonnegative real values.</p><div class="math" id="relax"></div><p class="hint">The solver checks the feasible corner points. The highest objective value is an upper bound on the integer optimum.</p></section>
+<section class="panel" aria-live="polite"><h2 id="result-title">Best integer solution so far</h2><p class="big" id="result">None yet</p><p class="count" id="count"></p></section>
+</div>
+<div class="bar"><button class="primary" id="next">Next step</button><button id="run">Run to end</button><button id="reset">Reset</button><span class="status" id="status" role="status"></span></div>
+<div class="work">
+<section class="panel"><h2>Search tree</h2><p class="hint">Each step explores one node, following the left branch first. Select a node to inspect its LP and decision.</p><div class="legend" aria-label="Node status legend"><span class="tag pending">Pending</span><span class="tag branched">Branched</span><span class="tag integer">Integer</span><span class="tag bound">Pruned</span></div><div class="viewport" tabindex="0" aria-label="Scrollable search tree"><div class="tree" id="tree"></div></div></section>
+<section class="panel" aria-label="Selected node"><div id="detail"></div><div class="plot-wrap" id="plot-wrap"><h3>Feasible region at this node</h3><canvas id="plot" width="310" height="248" role="img"></canvas><p class="hint plot-key">Gray dots show integer points feasible at the root. Green shading shows the selected node’s LP region. The orange dot marks its LP optimum.</p></div></section>
+</div>
+</main>
+<script>
+'use strict';
+
+const objective = [8, 11];
+const base = [[5, 7, 40], [4, 2, 24], [-1, 0, 0], [0, -1, 0]];
+const epsilon = 1e-8;
+const variableNames = ['x₁', 'x₂'];
+const labels = {
+  pending: 'Pending', branched: 'Branched', integer: 'Integer',
+  bound: 'Pruned · bound', infeasible: 'Pruned · infeasible'
+};
+const byId = id => document.getElementById(id);
+const number = value => Number(value.toFixed(4)).toString();
+const pair = point => '(' + point.map(number).join(', ') + ')';
+const feasible = (point, rows) =>
+  rows.every(([a,b,c]) => a * point[0] + b * point[1] <= c + epsilon);
+
+// All node regions inherit the bounded root region. A feasible LP
+// therefore has an optimum at an intersection of two boundary lines.
+function solveLP(rows) {
+  const vertices = [];
+  let best = null;
+  for (let i = 0; i < rows.length; i++) {
+    const [a,b,c] = rows[i];
+    for (const [d,e,f] of rows.slice(i + 1)) {
+      const determinant = a * e - b * d;
+      if (Math.abs(determinant) < epsilon) continue;
+      const point = [(c * e - b * f) / determinant, (a * f - c * d) / determinant];
+      if (!feasible(point, rows)) continue;
+      const z = objective[0] * point[0] + objective[1] * point[1];
+      if (!best || z > best.z + epsilon) best = { point, z };
+      if (!vertices.some(vertex => vertex.every((v,k) => Math.abs(v - point[k]) < epsilon))) {
+        vertices.push(point);
+      }
+    }
+  }
+  return best && { ...best, vertices };
+}
+
+function newNode(state, branches) {
+  return {
+    id: state.nextId++, branches, status: 'pending', children: [], lp: null,
+    message: 'This node is waiting for its LP relaxation to be solved.'
+  };
+}
+function newSearch() {
+  const state = { nextId: 1, explored: 0, incumbent: null, selected: null };
+  state.root = newNode(state, []);
+  state.pending = [state.root];
+  state.selected = state.root;
+  return state;
+}
+
+function step(state) {
+  const node = state.pending.shift();
+  if (!node) return;
+  state.explored++;
+  state.selected = node;
+  node.incumbentBefore = state.incumbent;
+  const lp = node.lp = solveLP([...base, ...node.branches.map(branch => branch.row)]);
+  if (!lp) {
+    node.status = 'infeasible';
+    node.message = 'Prune this node because its constraints have no common feasible point.';
+    return;
+  }
+  if (state.incumbent && lp.z <= state.incumbent.z + epsilon) {
+    node.status = 'bound';
+    node.message = 'Prune this node because its upper bound of ' + number(lp.z) +
+      ' cannot improve the incumbent of ' + number(state.incumbent.z) + '.';
+    return;
+  }
+  const fractional = lp.point.findIndex(value => Math.abs(value - Math.round(value)) > epsilon);
+  if (fractional === -1) {
+    node.status = 'integer';
+    if (!state.incumbent || lp.z > state.incumbent.z + epsilon) {
+      state.incumbent = { point: lp.point.map(Math.round), z: Math.round(lp.z), id: node.id };
+      node.message = 'Both variables are integers. Update the incumbent to z = ' + number(lp.z) + ' and close this node.';
+    } else {
+      node.message = 'Both variables are integers. Close this node because its solution does not improve the incumbent.';
+    }
+    return;
+  }
+  const value = lp.point[fractional];
+  const lower = Math.floor(value);
+  const upper = Math.ceil(value);
+  function branch(sign, limit, operator) {
+    const row = [0, 0, sign * limit];
+    row[fractional] = sign;
+    return { row, label: variableNames[fractional] + ' ' + operator + ' ' + limit };
+  }
+  const left = branch(1, lower, '≤');
+  const right = branch(-1, upper, '≥');
+  node.children = [left, right].map(rule => newNode(state, [...node.branches, rule]));
+  state.pending.unshift(...node.children);
+  node.status = 'branched';
+  node.message = variableNames[fractional] + ' = ' + number(value) +
+    ' is fractional. Branch into ' + left.label + ' and ' + right.label +
+    ', using the floor and ceiling to cover all integer possibilities.';
+}
+
+let search = newSearch();
+const relaxation = solveLP(base);
+function renderNode(node) {
+  const child = node.branches.at(-1);
+  const summary = node.lp ? '<small>UB ' + number(node.lp.z) + ' · ' + pair(node.lp.point) + '</small>' : '';
+  return '<div class="subtree">' + (child ? '<div class="edge">' + child.label + '</div>' : '') +
+    '<button class="node" data-id="' + node.id + '" aria-pressed="' + (node === search.selected) +
+    '">Node ' + node.id + '<br><span class="tag ' + node.status + '">' + labels[node.status] +
+    '</span>' + summary + '</button>' +
+    (node.children.length ? '<div class="children">' + node.children.map(renderNode).join('') + '</div>' : '') +
+    '</div>';
+}
+function findNode(node, id) {
+  if (node.id === id) return node;
+  for (const child of node.children) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+function renderDetail() {
+  const node = search.selected;
+  const lp = node.lp;
+  const before = node.incumbentBefore;
+  let data = '<dt>Branch constraints</dt><dd>' +
+    (node.branches.map(branch => branch.label).join(' · ') || 'Root constraints only') + '</dd>';
+  if (node.status !== 'pending') {
+    data += '<dt>LP solution and upper bound</dt><dd>' +
+      (lp ? pair(lp.point) + ' · z = ' + number(lp.z) : 'Infeasible') + '</dd>' +
+      '<dt>Incumbent before this step</dt><dd>' +
+      (before ? 'z = ' + number(before.z) + ' at node ' + before.id : 'None') + '</dd>';
+  }
+  byId('detail').innerHTML = '<h2>Node ' + node.id + '</h2><span class="tag ' +
+    node.status + '">' + labels[node.status] + '</span><dl>' + data +
+    '</dl><p class="decision">' + node.message + '</p>';
+  byId('plot-wrap').hidden = !lp;
+  if (lp) drawPlot(lp);
+}
+function drawPlot(lp) {
+  const canvas = byId('plot');
+  const ctx = canvas.getContext('2d');
+  const x = value => 39 + 36 * value;
+  const y = value => 214 - 31 * value;
+  canvas.setAttribute('aria-label', 'Feasible region with LP optimum at ' + pair(lp.point));
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.font = '11px system-ui';
+  for (let i = 0; i <= 6; i++) {
+    ctx.strokeStyle = '#e1e9e3';
+    ctx.beginPath();
+    ctx.moveTo(x(i), y(0)); ctx.lineTo(x(i), y(6));
+    ctx.moveTo(x(0), y(i)); ctx.lineTo(x(6), y(i));
+    ctx.stroke();
+    ctx.fillStyle = '#526762';
+    ctx.fillText(i, x(i) - 3, y(0) + 16);
+    if (i) ctx.fillText(i, x(0) - 18, y(i) + 4);
+  }
+  ctx.fillText('x₁', x(6) + 16, y(0) + 4);
+  ctx.fillText('x₂', x(0) - 4, y(6) - 10);
+  const center = lp.vertices.reduce(([a,b], [c,d]) =>
+    [a + c / lp.vertices.length, b + d / lp.vertices.length], [0,0]);
+  const vertices = [...lp.vertices].sort((a,b) =>
+    Math.atan2(a[1]-center[1], a[0]-center[0]) -
+    Math.atan2(b[1]-center[1], b[0]-center[0]));
+  ctx.beginPath();
+  vertices.forEach(([a,b], i) => i ? ctx.lineTo(x(a),y(b)) : ctx.moveTo(x(a),y(b)));
+  ctx.closePath();
+  ctx.fillStyle = '#bee4d2'; ctx.fill();
+  ctx.strokeStyle = '#268266'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.lineWidth = 1;
+  function dot(point, radius, color) {
+    ctx.beginPath();
+    ctx.arc(x(point[0]), y(point[1]), radius, 0, 2 * Math.PI);
+    ctx.fillStyle = color; ctx.fill();
+  }
+  for (let i = 0; i <= 6; i++) {
+    for (let j = 0; j <= 6; j++) {
+      if (feasible([i,j], base)) dot([i,j], 2.5, '#657a72');
+    }
+  }
+  dot(lp.point, 6, '#a9430a');
+}
+function render() {
+  const complete = search.pending.length === 0;
+  byId('result-title').textContent = complete ? 'Optimal integer solution' : 'Best integer solution so far';
+  byId('result').textContent = search.incumbent ?
+    pair(search.incumbent.point) + ' · z = ' + number(search.incumbent.z) : 'None yet';
+  byId('count').textContent = 'Explored nodes: ' + search.explored;
+  byId('status').textContent = complete ? 'Search complete' :
+    'Next: node ' + search.pending[0].id + ' · ' + search.pending.length + ' pending';
+  byId('next').disabled = byId('run').disabled = complete;
+  byId('tree').innerHTML = renderNode(search.root);
+  renderDetail();
+}
+byId('relax').textContent = pair(relaxation.point) + ' · z = ' + number(relaxation.z);
+byId('next').onclick = () => { step(search); render(); };
+byId('run').onclick = () => { while (search.pending.length) step(search); render(); };
+byId('reset').onclick = () => { search = newSearch(); render(); byId('next').focus(); };
+byId('tree').onclick = event => {
+  const button = event.target.closest('button[data-id]');
+  if (!button) return;
+  search.selected = findNode(search.root, Number(button.dataset.id));
+  byId('tree').querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+  button.setAttribute('aria-pressed', 'true');
+  renderDetail();
+};
+render();
+</script>
+</body>
+</html>
